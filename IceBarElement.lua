@@ -1601,7 +1601,7 @@ function IceBarElement.prototype:GetMyBarTextureName()
 end
 
 function IceBarElement.prototype:GetMyBarBgTextureName()
-	if self.moduleSettings.shouldUseBgOverride and self.moduleSettings.barBgTextureOverride then
+	if IceHUD.WowForever and self.moduleSettings.shouldUseBgOverride and self.moduleSettings.barBgTextureOverride then
 		return self.moduleSettings.barBgTextureOverride
 	end
 	return self:GetMyBarTextureName()

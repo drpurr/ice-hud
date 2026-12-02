@@ -72,12 +72,12 @@ local function DrawBar(host, module)
 		return
 	end
 
-	local width = IceHUD.IceCore:GetBarWidth() + (settings.widthModifier or 0)
-	local height = IceHUD.IceCore:GetBarHeight()
+	local scale = settings.scale or 1
+	local width = (IceHUD.IceCore:GetBarWidth() + (settings.widthModifier or 0)) * scale
+	local height = IceHUD.IceCore:GetBarHeight() * scale
 	local frame = AcquireBar(host)
 	frame:SetWidth(width)
 	frame:SetHeight(height)
-	frame:SetScale(settings.scale or 1)
 
 	local bg = frame.bg
 	bg:SetHeight(height)
@@ -86,7 +86,8 @@ local function DrawBar(host, module)
 	if bgBlend then
 		bg:SetBlendMode(bgBlend)
 	end
-	local side = settings.side
+	local pos = module:GetBarPositionSettings()
+	local side = pos.side
 	if side == IceCore.Side.Left then
 		bg:SetTexCoord(1, 0, 0, 1)
 	else
@@ -108,12 +109,7 @@ local function DrawBar(host, module)
 	if blend then
 		fill:SetBlendMode(blend)
 	end
-	local top = 1 - fillPct
-	if side == IceCore.Side.Left then
-		fill:SetTexCoord(1, 0, top, 1)
-	else
-		fill:SetTexCoord(0, 1, top, 1)
-	end
+	fill:SetTexCoord(0, 1, 1 - fillPct, 1)
 	local r, g, b = module:GetColor(module.elementName, 1)
 	fill:SetVertexColor(r or 0.2, g or 0.7, b or 0.2, 1)
 	if settings.barVisible and settings.barVisible.bar == false then
@@ -122,19 +118,48 @@ local function DrawBar(host, module)
 		fill:Show()
 	end
 
-	local pos = module.GetBarPositionSettings and module:GetBarPositionSettings() or settings
-	local ownPoint = "LEFT"
-	if pos.side == ownPoint then
-		ownPoint = "RIGHT"
-	end
 	local offx = (IceHUD.IceCore:GetBarProportion() * IceHUD.IceCore:GetBarWidth() * pos.offset)
 		+ (pos.offset * IceHUD.IceCore:GetBarSpace())
-	if pos.side == IceCore.Side.Left then
+	if side == IceCore.Side.Left then
 		offx = offx * -1
 	end
-	offx = offx + (pos.barHorizontalOffset or 0)
-	frame:ClearAllPoints()
-	frame:SetPoint("BOTTOM"..ownPoint, host, "BOTTOM"..pos.side, offx, pos.barVerticalOffset or 0)
+	frame.previewX = (offx + (pos.barHorizontalOffset or 0)) * scale
+	frame.previewY = (pos.barVerticalOffset or 0) * scale
+	if side == IceCore.Side.Left then
+		frame.previewX = frame.previewX - width
+	end
+end
+
+local function LayoutBars(host, viewport)
+	if host.used == 0 then
+		return
+	end
+
+	-- Keep the HUD origin centered horizontally, even on pages with only one side.
+	local halfWidth = 1
+	local bottom, top = math.huge, -math.huge
+	for i = 1, host.used do
+		local bar = host.bars[i]
+		halfWidth = math.max(halfWidth, math.abs(bar.previewX), math.abs(bar.previewX + bar:GetWidth()))
+		bottom = math.min(bottom, bar.previewY)
+		top = math.max(top, bar.previewY + bar:GetHeight())
+	end
+
+	local width, height = viewport:GetSize()
+	local padding = 12
+	local availableWidth = width - 2 * padding
+	local availableHeight = height - 2 * padding
+	if availableWidth <= 0 or availableHeight <= 0 then
+		host:Hide()
+		return
+	end
+	host:SetScale(math.min(PreviewScale(), availableWidth / (2 * halfWidth), availableHeight / math.max(1, top - bottom)))
+	local centerY = (bottom + top) / 2
+	for i = 1, host.used do
+		local bar = host.bars[i]
+		bar:ClearAllPoints()
+		bar:SetPoint("BOTTOMLEFT", host, "CENTER", bar.previewX, bar.previewY - centerY)
+	end
 end
 
 function IceHUD_Options.ClearPreview(widget)
@@ -160,6 +185,11 @@ function IceHUD_Options.PaintPreview(widget)
 	if not widget.host then
 		widget.host = CreateFrame("Frame", nil, widget.frame)
 		widget.host:EnableMouse(false)
+		widget.frame:HookScript("OnSizeChanged", function()
+			if activePreviews[widget] then
+				IceHUD_Options.RefreshPreviews()
+			end
+		end)
 	end
 	local host = widget.host
 	host:SetParent(widget.frame)
@@ -173,14 +203,13 @@ function IceHUD_Options.PaintPreview(widget)
 		return
 	end
 
-	host:SetScale(PreviewScale())
-
 	for i = 1, #names do
 		local module = IceHUD.IceCore:GetModuleByName(names[i])
 		if module then
 			DrawBar(host, module)
 		end
 	end
+	LayoutBars(host, widget.frame)
 end
 
 function IceHUD_Options._FlushPreviews()
